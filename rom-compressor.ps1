@@ -4,7 +4,7 @@
     [string]$D = (Get-Location).Path,
     [string]$S,
     [switch]$R,
-    [string]$SevenZip = 'C:\Program Files\7-Zip\7z.exe'
+    [string]$SevenZip = $(if ($IsLinux) { '7z' } else { 'C:\Program Files\7-Zip\7z.exe' })
 )
 
 Set-StrictMode -Version Latest
@@ -23,8 +23,12 @@ if ($H -or -not $S) {
 $S = $S.ToLower()
 if ($S -notin @('ps1', 'dreamcast', 'ps2', 'gamecube', 'wii')) { throw "Invalid system: $S" }
 
-$has7z = Test-Path $SevenZip
-if (-not $has7z) { Write-Warning "7z.exe not found at $SevenZip, skipping archived files. Download from https://7-zip.org/download.html" }
+$has7z = if ($IsLinux) {
+    $null -ne (Get-Command $SevenZip -ErrorAction SilentlyContinue)
+} else {
+    Test-Path $SevenZip
+}
+if (-not $has7z) { Write-Warning "7-Zip not found at $SevenZip, skipping archived files. Download from https://7-zip.org/download.html" }
 
 $needChdman = $S -in @('ps1', 'dreamcast', 'ps2')
 $needDolphinTool = $S -in @('gamecube', 'wii')
@@ -46,6 +50,10 @@ function Check-Tool ($name, $url, $note = '') {
     $displayName = ($candidates -join ', ')
     Write-Warning "$displayName not found."
     Write-Host "Download from $url$note" -ForegroundColor Yellow
+    if ($env:ROM_COMPRESSOR_NONINTERACTIVE -eq '1') {
+        Write-Warning "ROM_COMPRESSOR_NONINTERACTIVE=1: continuing without $displayName"
+        return $false
+    }
     Write-Host "Continue without it? (y/n)" -ForegroundColor Yellow
     $ans = Read-Host
     if ($ans -ne 'y') { exit }
@@ -54,7 +62,9 @@ function Check-Tool ($name, $url, $note = '') {
 
 $chdmanPath = if ($needChdman) { Check-Tool 'chdman' 'https://github.com/umageddon/namDHC/releases' } else { $true }
 $hasChdman = if ($needChdman) { $chdmanPath -ne $false } else { $true }
-$DolphinToolPath = if ($needDolphinTool) { Check-Tool 'DolphinTool' 'https://dolphin-emu.org/download/' ' - download Dolphin, extract/find DolphinTool.exe in folder' } else { $true }
+$DolphinToolPath = if ($needDolphinTool) {
+    Check-Tool @('dolphin-tool', 'DolphinTool') 'https://dolphin-emu.org/download/' ' - install Dolphin; use dolphin-tool on Linux or DolphinTool.exe on Windows'
+} else { $true }
 $hasDolphinTool = if ($needDolphinTool) { $DolphinToolPath -ne $false } else { $true }
 $unecmPath = if ($needUnecm) { Check-Tool @('unecm', 'ECM_Decompressor') 'https://www.romhacking.net/utilities/1177/' ' - download unecm.exe' } else { $true }
 $hasUnecm = if ($needUnecm) { $unecmPath -ne $false } else { $true }
@@ -79,7 +89,7 @@ function Convert-Image ($img, $destDir = $null, $overrideBaseName = $null) {
     $outExt = if ($needDolphinTool) { '.gcz' } else { '.chd' }
     $baseName = if ($overrideBaseName) { $overrideBaseName } else { $img.BaseName }
     $out = Join-Path $dir ($baseName + $outExt)
-    if (Test-Path $out) {
+    if (Test-Path -LiteralPath $out) {
         Write-Host "Skipping (output exists): $($img.Name)" -ForegroundColor Yellow
         return $true
     }
@@ -120,7 +130,7 @@ function Convert-Image ($img, $destDir = $null, $overrideBaseName = $null) {
 Write-Host "Starting batch conversion for $S..." -ForegroundColor Cyan
 
 if ($has7z) {
-    $archives = @(Get-ChildItem -Path $D -File -Recurse:$R | Where-Object { $_.Extension -in @('.7z', '.zip', '.rar') } | Sort-Object Name)
+    $archives = @(Get-ChildItem -LiteralPath $D -File -Recurse:$R | Where-Object { $_.Extension -in @('.7z', '.zip', '.rar') } | Sort-Object Name)
     Write-Host "Found $($archives.Count) archives..." -ForegroundColor Cyan
     foreach ($arch in $archives) {
         $subDir = Join-Path $arch.Directory.FullName $arch.BaseName
@@ -200,7 +210,7 @@ if ($has7z) {
 }
 
 if ($hasUnecm -and $needUnecm -and $S -eq 'ps1') {
-    $ecms = @(Get-ChildItem -Path $D -Filter $ecmPattern -File -Recurse:$R | Sort-Object Name)
+    $ecms = @(Get-ChildItem -LiteralPath $D -Filter $ecmPattern -File -Recurse:$R | Sort-Object Name)
     foreach ($ecm in $ecms) {
         try {
             Write-Host "Decompressing ECM: $($ecm.Name)" -ForegroundColor Green
@@ -213,10 +223,60 @@ if ($hasUnecm -and $needUnecm -and $S -eq 'ps1') {
 }
 
 # Also process any loose images found directly under -D
-$images = @(Get-ChildItem -Path $D -File -Recurse:$R | Where-Object { $imageExtensions -contains $_.Extension.ToLower() } | Sort-Object Name)
+$images = @(Get-ChildItem -LiteralPath $D -File -Recurse:$R | Where-Object { $imageExtensions -contains $_.Extension.ToLower() } | Sort-Object Name)
 Write-Host "Found $($images.Count) images to process..." -ForegroundColor Cyan
 foreach ($img in $images) {
     Convert-Image $img
+}
+
+if ($S -eq 'wii' -and $hasDolphinTool) {
+    $rvzFiles = @(Get-ChildItem -LiteralPath $D -Filter '*.rvz' -File -Recurse:$R | Sort-Object Name)
+    Write-Host "Found $($rvzFiles.Count) RVZ images to convert to GCZ..." -ForegroundColor Cyan
+    foreach ($rvz in $rvzFiles) {
+        $gczOut = Join-Path $rvz.Directory.FullName ($rvz.BaseName + '.gcz')
+        if (Test-Path -LiteralPath $gczOut) {
+            Write-Host "Skipping (GCZ exists): $($rvz.Name)" -ForegroundColor Yellow
+            continue
+        }
+        try {
+            Write-Host "Converting RVZ: $($rvz.Name) -> $gczOut" -ForegroundColor Green
+            & $DolphinToolPath convert -f gcz -c zstd --block 32768 --scrub -i $rvz.FullName -o $gczOut | Write-Host
+            if (-not $?) { throw "RVZ conversion failed" }
+            $success += $rvz.FullName + ' -> gcz'
+            if ($C) { Remove-Item -LiteralPath $rvz.FullName -Force }
+        } catch {
+            $failed += "$($rvz.FullName): $($_.Exception.Message)"
+        }
+    }
+}
+
+if ($S -eq 'wii') {
+    $witPath = Check-Tool 'wit' 'https://github.com/Wiimm/wiimms-iso-tools' ' - or use nix develop / rom-compressor-linux.sh'
+    $hasWit = $witPath -ne $false
+    $wbfsFiles = @(Get-ChildItem -LiteralPath $D -Filter '*.wbfs' -File -Recurse:$R | Sort-Object Name)
+    Write-Host "Found $($wbfsFiles.Count) WBFS images to convert to ISO..." -ForegroundColor Cyan
+    foreach ($wbfs in $wbfsFiles) {
+        $isoOut = Join-Path $wbfs.Directory.FullName ($wbfs.BaseName + '.iso')
+        if (Test-Path -LiteralPath $isoOut) {
+            Write-Host "Skipping (ISO exists): $($wbfs.Name)" -ForegroundColor Yellow
+            continue
+        }
+        if (-not $hasWit) {
+            $failed += "$($wbfs.FullName): wit not available for WBFS conversion"
+            continue
+        }
+        try {
+            Write-Host "Converting WBFS: $($wbfs.Name) -> $isoOut" -ForegroundColor Green
+            & $witPath copy $wbfs.FullName $isoOut | Write-Host
+            if (-not $?) { throw "WBFS conversion failed" }
+            $success += $wbfs.FullName + ' -> iso'
+            if ($C) {
+                Remove-Item $wbfs.FullName -Force
+            }
+        } catch {
+            $failed += "$($wbfs.FullName): $($_.Exception.Message)"
+        }
+    }
 }
 
 # Archive cleanup is now handled per archive in the processing loop

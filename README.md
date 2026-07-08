@@ -45,10 +45,24 @@ Place these executables in the same directory as the script, or ensure they're i
 
 ## Installation
 
+### Windows
+
 1. Download `rom-compressor.ps1`
 2. Download the required tools listed above
 3. Place the tool executables in the same directory as the script, or add them to your system PATH
 4. Ensure PowerShell execution is allowed: `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser`
+
+### Linux (Nix)
+
+From a clone of this repo:
+
+```bash
+./rom-compressor-linux.sh -S wii -D "/path/to/roms"
+```
+
+`rom-compressor-linux.sh` enters a `nix develop` shell with **pwsh**, **7z**, **chdman**, **dolphin-tool**, and **wit** (WBFS → ISO). Set `ROM_COMPRESSOR_NONINTERACTIVE=1` to skip missing-tool prompts (the launcher sets this automatically).
+
+Wii **WBFS** files are converted to **ISO** with `wit copy` (Dolphin cannot convert many WBFS images). Paths containing `[brackets]` are supported.
 
 ## Usage
 
