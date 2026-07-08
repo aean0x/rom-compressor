@@ -267,8 +267,23 @@ if ($S -eq 'wii') {
         }
         try {
             Write-Host "Converting WBFS: $($wbfs.Name) -> $isoOut" -ForegroundColor Green
-            & $witPath @('copy', $wbfs.FullName, $isoOut) | Write-Host
+            $witSrc = $wbfs.FullName
+            $witDst = $isoOut
+            if ($witSrc -match '\s') {
+                $witTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("rom-compressor-" + $wbfs.BaseName)
+                New-Item -ItemType Directory -Path $witTmp -Force | Out-Null
+                $witLink = Join-Path $witTmp $wbfs.Name
+                if (-not (Test-Path -LiteralPath $witLink)) {
+                    New-Item -ItemType SymbolicLink -Path $witLink -Target $wbfs.FullName | Out-Null
+                }
+                $witSrc = $witLink
+                $witDst = Join-Path $witTmp ($wbfs.BaseName + '.iso')
+            }
+            & $witPath @('copy', $witSrc, $witDst) | Write-Host
             if (-not $?) { throw "WBFS conversion failed" }
+            if ($witDst -ne $isoOut) {
+                Move-Item -LiteralPath $witDst -Destination $isoOut -Force
+            }
             $success += $wbfs.FullName + ' -> iso'
             if ($C) {
                 Remove-Item $wbfs.FullName -Force
