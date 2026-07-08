@@ -267,7 +267,7 @@ if ($S -eq 'wii') {
         }
         try {
             Write-Host "Converting WBFS: $($wbfs.Name) -> $isoOut" -ForegroundColor Green
-            & $witPath copy $wbfs.FullName $isoOut | Write-Host
+            & $witPath @('copy', $wbfs.FullName, $isoOut) | Write-Host
             if (-not $?) { throw "WBFS conversion failed" }
             $success += $wbfs.FullName + ' -> iso'
             if ($C) {
